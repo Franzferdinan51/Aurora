@@ -11,7 +11,10 @@ struct ServerConfig: Identifiable, Codable, Equatable {
         self.id = id
         self.name = name
         var u = (url as NSString).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !u.isEmpty && !u.hasSuffix("/") { u += "/" }
+        while u.hasSuffix("/") { u = String(u.dropLast()) }
+        if u.hasSuffix("/v1") { u = String(u.dropLast(3)) }
+        while u.hasSuffix("/") { u = String(u.dropLast()) }
+        if !u.isEmpty { u += "/" }
         self.url = u
         self.apiKey = apiKey
     }
@@ -48,8 +51,15 @@ struct ChatMessage: Identifiable, Codable {
 
 // MARK: - Persona (LM Mini "personas" + group-chat presets)
 struct Persona: Identifiable, Codable, Equatable {
-    let id: UUID = UUID()
+    let id: UUID
     var name: String
     var colorHex: String
     var systemPrompt: String
+
+    init(id: UUID = UUID(), name: String, colorHex: String, systemPrompt: String) {
+        self.id = id
+        self.name = name
+        self.colorHex = colorHex
+        self.systemPrompt = systemPrompt
+    }
 }
