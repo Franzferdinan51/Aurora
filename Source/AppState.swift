@@ -8,9 +8,9 @@ import Observation
 final class AppState {
 
     // MARK: Persisted configuration
-    private var servers: [ServerConfig] = [] { didSet { saveServers() } }
-    private var personas: [Persona] = []     { didSet { savePersonas() } }
-    private var params: AssistantParams = AssistantParams() { didSet { saveParams() } }
+    private(set) var servers: [ServerConfig] = [] { didSet { saveServers() } }
+    private(set) var personas: [Persona] = []     { didSet { savePersonas() } }
+    private(set) var params: AssistantParams = AssistantParams() { didSet { saveParams() } }
 
     // MARK: Active conversation
     var selectedServerID: UUID? {
@@ -55,6 +55,25 @@ final class AppState {
     }
     func deleteServer(at offsets: IndexSet) {
         for o in offsets { servers.remove(at: o); saveServers() }
+    }
+
+    func updateParams(_ p: AssistantParams) { params = p }
+
+    func updateMemory(identity: String, facts: [String]) {
+        memoryStore.save(LocalMemory(identity: identity, facts: facts))
+    }
+
+    func clearChat() {
+        streamTask?.cancel()
+        isStreaming = false
+        messages = []
+        lastImages = []
+        if let serverID = selectedServerID { saveChat(for: serverID) }
+    }
+
+    func stopStreaming() {
+        streamTask?.cancel()
+        isStreaming = false
     }
 
     func selectServer(_ server: ServerConfig) {
@@ -130,8 +149,19 @@ final class AppState {
     }
 
     private func personaSystem() -> String? {
-        guard let id = selectedPersonaID, let p = personas.first(where: { $0.id == id }) else { return nil }
-        return p.systemPrompt.isEmpty ? nil : p.systemPrompt
+        var parts: [String] = []
+        if let id = selectedPersonaID, let p = personas.first(where: { $0.id == id }),
+           !p.systemPrompt.isEmpty {
+            parts.append(p.systemPrompt)
+        }
+        // On-device memory recall: identity + facts matching the latest user turn.
+        let mem = memoryStore.load()
+        if !mem.identity.isEmpty { parts.append("About the user: \(mem.identity)") }
+        if let lastUser = messages.last(where: { $0.role == .user }) {
+            let hits = memoryStore.matches(for: lastUser.content, in: mem.facts)
+            if !hits.isEmpty { parts.append("Relevant remembered facts: " + hits.joined(separator: "; ")) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
     private func startStreaming() {
@@ -140,27 +170,32 @@ final class AppState {
         isStreaming = true
         lastError = nil
 
-        // reserve one assistant tail we can update in place during generation
+        // Reserve one assistant tail that updates in place as tokens stream in.
         if messages.last?.role != .assistant {
             messages.append(ChatMessage(role: .assistant, content: ""))
         }
+        let tailID = messages.last?.id
 
         streamTask = Task { @MainActor in
             do {
-                let updates = try await client.chat(server: s,
-                                                    messages: messages,
-                                                    system: personaSystem(),
-                                                    model: selectedModelID,
-                                                    params: params)
-                if let first = updates.first {
-                    if let idx = messages.lastIndex(where: { $0.role == .assistant }) {
-                        if first.content.trimmingCharacters(in: .whitespaces).isEmpty == false {
-                            messages[idx] = first
-                        } else if messages.count > 1 {
-                            messages.removeLast()
+                let final = try await client.chat(server: s,
+                                                  messages: messages,
+                                                  system: personaSystem(),
+                                                  model: selectedModelID,
+                                                  params: params) { [weak self] text in
+                    guard let self else { return }
+                    Task { @MainActor in
+                        if let idx = self.messages.lastIndex(where: { $0.id == tailID }) {
+                            self.messages[idx].content = text
                         }
+                    }
+                }
+                if let idx = messages.lastIndex(where: { $0.id == tailID }) {
+                    if final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        messages.remove(at: idx)
+                        if lastError == nil { lastError = "The model returned an empty response." }
                     } else {
-                        messages.append(first)
+                        messages[idx].content = final
                     }
                 }
             } catch { lastError = error.localizedDescription }

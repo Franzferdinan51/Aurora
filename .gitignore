@@ -1,27 +1,5 @@
-# Xcode / SwiftGen build artifacts
+build-dev/
+build-sim/
 build/
 DerivedData/
-xcuserdata/
 *.xcuserstate
-*.xcscmblueprint
-*.xcprivacypurposedescriptions
-
-# Xcode project local edits (created after first open)
-.xcworkspace/xcuserdata/
-project.xcworkspace/xcshareddata/swifteggs/
-
-# XcodeGen cache
-~/.xcodegen/cache
-
-# Environment / secrets — never commit real credentials
-.env
-*.env
-.local.model.json
-!*.example.json
-
-# macOS
-.DS_Store
-
-# Xcode Archive / Export
-.xcarchive/
-*.ipa
